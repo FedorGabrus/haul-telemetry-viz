@@ -1,0 +1,18 @@
+/*
+ * Minimal app-level CSS.
+ *
+ * Ant Design owns the visual layer: element normalisation and box-sizing come
+ * from `antd/dist/reset.css` (imported in main.tsx), and everything else is
+ * driven by theme tokens via ConfigProvider. All this file does is give the
+ * document a clean full-height root to mount into.
+ */
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+}
