@@ -87,7 +87,10 @@ export function runFlight({ start, bounds, onFrame, signal }: FlightOptions): Pr
 
     // Watchdog: covers the tab being backgrounded mid-flight, which would
     // otherwise leave the run pending forever and the UI stuck in "running".
-    let stall = 0
+    // Not `number`: deck.gl drags Node's globals into the app's type scope,
+    // which makes setTimeout return a Timeout. This idiom is correct in both
+    // environments and is already what useDataWindow.ts uses.
+    let stall: ReturnType<typeof setTimeout> | undefined
     const armStall = () => {
       clearTimeout(stall)
       stall = setTimeout(() => {

@@ -2,6 +2,7 @@
 
 import { medianDeltaMs, parseAccelCsv } from '../csv'
 import { buildPyramid, queryPyramid, type Pyramid } from '../pyramid'
+import { SESSION_START_MS } from '../session'
 import { synthesise } from '../synth'
 import type { SampleBuffer, TimeRange } from '../types'
 import type { WorkerRequest, WorkerResponse } from './protocol'
@@ -23,8 +24,8 @@ async function loadSeedTrace(url: string): Promise<{ buffer: SampleBuffer; dtMs:
     if (parsed.time.length < 32) return null
     return { buffer: parsed, dtMs: medianDeltaMs(parsed.time) }
   } catch {
-    // A fresh clone has no data/ and therefore no public/data/. Not fatal: the
-    // generator falls back to synthetic texture.
+    // Seed traces live in data/ and are copied to public/data/. Not fatal if
+    // they are missing: the generator falls back to synthetic texture.
     return null
   }
 }
@@ -41,7 +42,7 @@ async function handleInit(req: Extract<WorkerRequest, { type: 'init' }>) {
 
   // Anchor the synthetic timeline to the real session's start so the real
   // anchors and the real SystemFallback prefix land on the same clock.
-  const startMs = seed ? seed.buffer.time[0] : Date.parse('2026-08-01T12:19:44.893Z')
+  const startMs = seed ? seed.buffer.time[0] : SESSION_START_MS
 
   const result = synthesise({
     startMs,

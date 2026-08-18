@@ -3,8 +3,8 @@
 // the app cannot fetch from it directly.
 //
 // Runs automatically via the predev / prebuild npm scripts. Missing source
-// files are a warning, not an error: a fresh clone has no data/ at all, and the
-// app falls back to a purely synthetic dataset in that case.
+// files are a warning, not an error: the app falls back to a purely synthetic
+// dataset if the seed traces are absent.
 
 import { copyFile, mkdir, readdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -16,13 +16,13 @@ const outDir = join(root, 'public', 'data')
 
 // Only the small text streams. The .opus audio is megabytes of binary we have
 // no use for here.
-const WANTED = /\.(csv|jsonl)$/
+const WANTED = /\.(csv|jsonl|txt)$/
 
 let names
 try {
   names = (await readdir(srcDir)).filter((n) => WANTED.test(n))
 } catch {
-  console.warn(`[seed-data] no ${srcDir} — the app will use synthetic data only`)
+  console.warn(`[seed-data] no ${srcDir} — the app will use synthetic texture only`)
   process.exit(0)
 }
 

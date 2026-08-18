@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Flex, Layout, Space, Spin, Typography, theme } from 'antd'
 
 import { buildAnnotations } from '../data/annotations'
+import { DEFAULT_DURATION_MS, DEFAULT_SEED } from '../data/session'
 import { useDataWindow } from '../data/useDataWindow'
 import type { TimeRange } from '../data/types'
 import { activePanelStore, rangeStore } from '../sync/cursorStore'
@@ -15,13 +16,12 @@ import { Scorecard } from './Scorecard'
 const { Header, Content, Footer } = Layout
 const { Title, Text, Paragraph } = Typography
 
-/** Served by scripts/seed-data.mjs. Absent on a fresh clone, in which case the
- *  generator falls back to synthetic texture. */
+/** Served by scripts/seed-data.mjs from the tracked seed CSV in data/. */
 const SEED_CSV_URL = '/data/accel_log-21-49-44-000.csv'
 
 const DEFAULT_STATE: ControlBarState = {
   rateHz: 9,
-  durationMs: 48 * 3600_000,
+  durationMs: DEFAULT_DURATION_MS,
   windowMs: 3600_000,
   targetPoints: 2000,
   mode: 'minmax',
@@ -46,7 +46,7 @@ export function ShootoutPage() {
   // Memoised: a fresh object identity here would tear down the worker and
   // rebuild the entire multi-day buffer on every render.
   const spec = useMemo(
-    () => ({ rateHz: state.rateHz, durationMs: state.durationMs, seed: 20260801 }),
+    () => ({ rateHz: state.rateHz, durationMs: state.durationMs, seed: DEFAULT_SEED }),
     [state.rateHz, state.durationMs],
   )
 
@@ -167,7 +167,7 @@ export function ShootoutPage() {
   const visibleLibraries = LIBRARIES.filter((l) => state.visible.includes(l.id))
 
   return (
-    <Layout style={{ minHeight: '100dvh' }}>
+    <Layout style={{ flex: 1 }}>
       <Header style={{ background: token.colorBgContainer, height: 'auto', padding: token.paddingSM, lineHeight: 1.4 }}>
         <Title level={4} style={{ margin: 0 }}>
           Accelerometer chart-library shootout

@@ -183,7 +183,7 @@ export function ControlBar({ state, meta, busy, onChange, onReset, onRunAll }: C
         </Tooltip>
 
         <Button size="small" type="primary" icon={<ThunderboltOutlined />} loading={busy} onClick={onRunAll}>
-          Run all
+          Benchmark all
         </Button>
       </Flex>
 

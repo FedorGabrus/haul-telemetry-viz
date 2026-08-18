@@ -12,13 +12,19 @@ dist
 dist-ssr
 *.local
 
-# Local sample logger sessions. Kept out of git because the audio is large
-# binary data; copy a session in from the recording library instead.
-# Leading slash matters: a bare "data/" would also swallow src/data/.
-/data/
+# Local sample logger sessions. The accel CSV and NMEA seed traces are tracked
+# (they are the texture for a realistic view); audio and the rest stay local.
+# `/data/*` rather than `/data/` so the exceptions below can un-ignore files.
+# A bare "data/" would also swallow src/data/.
+/data/*
+!/data/*.csv
+!/data/*.txt
 
 # Populated from /data/ by scripts/seed-data.mjs so Vite can serve it.
 /public/data/
+
+# Browser-automation output (screenshots, console/network dumps).
+.playwright-mcp/
 
 # Editor directories and files
 .vscode/*

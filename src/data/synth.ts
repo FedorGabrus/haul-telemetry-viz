@@ -1,3 +1,4 @@
+import { CYCLE_MS, mulberry32, REGIME_GAIN, regimeAt } from './session'
 import type { SampleBuffer, TimeRange } from './types'
 
 /**
@@ -19,37 +20,6 @@ import type { SampleBuffer, TimeRange } from './types'
  * byte-identical data, which is what makes benchmark numbers comparable.
  */
 
-/** mulberry32 — small, fast, good enough distribution for signal texture. */
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
-/** Duty cycle of a haul truck, as far as an accelerometer can tell. */
-type Regime = 'idle' | 'haul' | 'dump'
-
-const REGIME_GAIN: Record<Regime, number> = {
-  idle: 0.06, // engine at rest; barely above sensor noise
-  haul: 1.0, // loaded travel over uneven ground — the real trace's own level
-  dump: 2.4, // tipping and body slam
-}
-
-const CYCLE_MS = 20 * 60 * 1000
-const IDLE_END = 5 * 60 * 1000
-const HAUL_END = 17 * 60 * 1000
-
-function regimeAt(offsetInCycle: number): Regime {
-  if (offsetInCycle < IDLE_END) return 'idle'
-  if (offsetInCycle < HAUL_END) return 'haul'
-  return 'dump'
-}
-
 export interface SynthResult {
   buffer: SampleBuffer
   /** Windows where the logger fell back to the system clock. Long enough to be
@@ -63,7 +33,7 @@ export interface SynthOptions {
   durationMs: number
   dtMs: number
   seed: number
-  /** Real trace to use as texture. Omit for a fresh clone with no data/. */
+  /** Real trace to use as texture. Omit to synthesise noise instead. */
   texture?: SampleBuffer
 }
 

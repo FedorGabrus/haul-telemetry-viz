@@ -43,6 +43,6 @@ export interface DatasetMeta {
   /** Levels in the min/max pyramid, coarsest last. */
   pyramidLevels: number
   buildMs: number
-  /** False when public/data was missing and the seed trace could not be loaded. */
+  /** False when the seed CSV could not be loaded and the generator used noise. */
   seededFromRealTrace: boolean
 }

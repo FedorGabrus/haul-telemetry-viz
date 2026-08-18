@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useRef } from 'react'
 import { Button, Card, Flex, Skeleton, Space, Tag, Tooltip, Typography, theme } from 'antd'
-import { PlayCircleOutlined } from '@ant-design/icons'
+import { ThunderboltOutlined } from '@ant-design/icons'
 
 import { useStore } from '../lib/store'
 import { staleStore } from '../sync/cursorStore'
@@ -104,12 +104,12 @@ export function PanelRow({
           )}
           <Button
             size="small"
-            icon={<PlayCircleOutlined />}
+            icon={<ThunderboltOutlined />}
             loading={benchmarking && live}
             disabled={benchmarking}
             onClick={() => onRunBenchmark(def.id)}
           >
-            Run
+            Benchmark
           </Button>
         </Space>
       }
