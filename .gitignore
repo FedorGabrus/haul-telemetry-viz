@@ -12,13 +12,20 @@ dist
 dist-ssr
 *.local
 
-# Local sample logger sessions. The accel CSV and NMEA seed traces are tracked
-# (they are the texture for a realistic view); audio and the rest stay local.
+# Local sample logger sessions. The seed traces every view replays are tracked
+# (they are the texture for a realistic view); the rest of a session stays local.
 # `/data/*` rather than `/data/` so the exceptions below can un-ignore files.
 # A bare "data/" would also swallow src/data/.
 /data/*
 !/data/*.csv
 !/data/*.txt
+!/data/file_anchors.jsonl
+# The mic segment the audio shootout replays. Named exactly rather than
+# `*.opus`, because the other Opus files in a real session tree are partial
+# copies truncated at a power-of-two boundary -- `mic-001.opus` is 1.5 MiB to
+# the byte and its final Ogg page is 2264 bytes short. This one is the logger's
+# own 300.007 s segment, 301 complete pages, and it is the file the anchors name.
+!/data/mic-21-49-46-000.opus
 
 # Populated from /data/ by scripts/seed-data.mjs so Vite can serve it.
 /public/data/

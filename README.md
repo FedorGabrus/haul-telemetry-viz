@@ -35,30 +35,42 @@ like a haul rather than noise on an invented road. `scripts/seed-data.mjs`
 copies those text streams into `public/` so Vite can serve them; both shootouts
 fall back to purely synthetic data if they are absent.
 
-The Opus audio stays **gitignored** (large binary). Copy the rest of a session
-in from the recording library if you need it.
+One mic segment is now tracked too — `/audio` needs real audio to play and real peaks to
+draw, and a synthetic tone would not test either. Copy the rest of a session in from the
+recording library if you need it.
 
 | File | Tracked | Contents |
 |---|---|---|
 | `accel_log-*.csv` | yes | Timestamped accelerometer x / y / z samples |
 | `raw_gps_log-*.txt` | yes | Raw NMEA sentences — 300 fixes at 1 Hz, ~800 x 700 m near Adelaide |
-| `mic-*.opus` | no | Segmented Opus audio |
-| `file_anchors.jsonl` | no | Monotonic-to-wall-clock offsets for aligning streams |
+| `mic-21-49-46-000.opus` | **yes** | One mic segment — mono, 16 kHz, ~28 kbps, **300.007 s**, 301 Ogg pages |
+| `file_anchors.jsonl` | **yes** | Monotonic-to-wall-clock offsets for aligning streams |
+
+**Take the segment named in the anchors, not the one named `mic-001.opus`.** A real session
+tree contains both, and `mic-001.opus` is a partial copy truncated at a power-of-two
+boundary — 1 572 864 bytes to the byte, with its final Ogg page 2264 bytes short. Walking
+its pages stops at 144 of them. `decodeAudioData` may or may not accept a stream that ends
+mid-page, and "may or may not" is not a fixture. The tracked file is the logger's own
+segment: 301 complete pages, granule position 21 316 629 at 48 kHz, and the file the first
+anchor actually names. `scripts/seed-data.mjs` and `.gitignore` both name it exactly rather
+than globbing `*.opus`, so the truncated copy cannot be picked up by accident.
 
 The full session (including `sysmon`, `device.json` and `time_manifest.json`)
 lives in the sibling `../recording/` tree.
 
 ## Views
 
-Two, behind `react-router-dom`. `src/App.tsx` mounts the router; `src/shell/AppShell.tsx`
+Three, behind `react-router-dom`. `src/App.tsx` mounts the router; `src/shell/AppShell.tsx`
 holds the nav strip and the full-height layout, and each page keeps its own `Header` as a
-sub-header. Both routes are lazy — deck.gl, OpenLayers, Leaflet and MapLibre together are
-several megabytes, and the chart route must not pay for them.
+sub-header. All three routes are lazy — deck.gl, OpenLayers, Leaflet and MapLibre together
+are several megabytes, wavesurfer and peaks.js (with Konva behind it) another 350 kB, and no
+route should pay for another's dependencies.
 
 | Route | View |
 |---|---|
 | `/charts` | the chart-library shootout |
 | `/track` | the map-library shootout |
+| `/audio` | the waveform-library shootout |
 
 Both synthetic pipelines share one time base (`src/data/session.ts`): the same
 `SESSION_START_MS`, `CYCLE_MS`, seed and PRNG, so the two views describe the same two days.
@@ -426,6 +438,199 @@ everything except the map. That is a *separate* cause from the worker bug above 
 almost identical signature, and having both at once is most of why the worker bug took so
 long to find.
 
+## Audio waveform shootout
+
+`/audio` is the same exercise for the microphone: one recording, one playhead, one library
+at a time, comparing **wavesurfer.js, peaks.js, uPlot and a hand-rolled canvas**.
+
+It is the one view where the obvious approach is not merely slow but arithmetically
+impossible. A production session is 48 h of mono 16 kHz audio. Decoded to `Float32` that is
+`48 x 3600 x 16000 x 4` = **~11 GB**; on disk it is ~576 Opus segments, ~860 MB. **No
+waveform library can be handed this audio**, so precomputed peaks is not an optimisation
+here, it is the only thing that fits — which is exactly what the two real candidates are
+built around, and the reason the other two are in the table at all.
+
+`src/audio/peaks.ts` builds a min/max pyramid from the decoded segment and tiles it across
+the session. The reduction is min/max rather than RMS for the reason `src/data/pyramid.ts`
+already gives: reducing an already-reduced level is *exact* for min/max, so a tip impact
+cannot hide inside the pyramid. An averaged envelope has no such guarantee, and for a black
+box the loudest moment is the signal rather than the noise.
+
+Decoding happens on the main thread because `decodeAudioData` hangs off `BaseAudioContext`
+and there is no `AudioContext` in a worker. What moves off-thread is the pyramid build and
+the tiling, which is the part that scales with session length — decoding is fixed at one
+300 s segment however long the synthetic session is.
+
+| Control | Why it is there |
+|---|---|
+| `session` | **Also the clock control**, and they are one decision rather than two — see the first finding below. Three rungs: `300 s` is the real segment once, untouched, with the `<audio>` element as the clock; `1 h` and `48 h` are tiled peaks with the store as the clock. The middle rung exists because 48 h at 100 columns/s is 66 MB and not every question needs that. |
+| `peaks` | Columns of min/max per second of audio. The ladder the whole thing climbs: at 100/s a 48 h session is **17,280,000 columns and 66.1 MB**, built in 254 ms. |
+| `regions` | Mic segment boundaries, at the same 2 / 50 / 576 densities `/charts` uses, from the same `buildAnnotations`. 576 anchors is 575 contiguous bands, and mic coverage is gapless, so that is what a real session looks like. |
+| `overview` | A whole-session strip. peaks.js and wavesurfer ship one; uPlot has none and the canvas panel hand-draws it. |
+| `speed` | Session seconds per real second. **Audio only sounds at 1x** — `playbackRate` is capped around 16x in every browser and unlistenable well before that, so above real time the element is paused and only the cursor moves. The control says which you are getting. |
+
+**Finding: a media element cannot describe a session longer than the file it holds, and it
+fails silently.** Both real candidates derive the cursor from `currentTime / duration`. Tile
+peaks to 48 h and seek the element modulo its own 300 s and `currentTime` never leaves the
+first 300 s while `duration` is 172 800 — so the cursor sits in the first **0.17%** of the
+waveform and never visibly moves. The waveform itself paints perfectly. So session length
+and clock ownership are one control: at 300 s the shared `<audio>` element is the truth and
+every library uses its native media path; past that the cursor is pushed from
+`playheadStore` and the element is only a speaker.
+
+**Finding: wavesurfer will drive a 48 h cursor, but only if it is constructed with no media
+element at all — and nothing documents it.** Read from the shipped source at 7.12.11 rather
+than the docs: `wavesurfer.js:277-289` queues `load(url, peaks, duration)` in a microtask;
+`:454-461` overrides `getDuration()` so that with no `src`, `media.duration` is `NaN`,
+`NaN || 0` is `0`, and it falls through to `decodedData.duration`; `:467-472` has `setTime`
+call `updateProgress(t)` **with the explicit argument**, rendering `t / getDuration()`.
+Measured on the built page: `getDuration()` returns `172800` and the cursor tracks
+0% / 25% / 50% / 75% / 99% across the full two days. Attaching the shared element instead
+re-arms the 16 ms timer at `:106-121`, which calls `updateProgress()` with *no* argument and
+falls back to `media.currentTime`.
+
+**Finding: peaks.js refuses 16-bit waveform data outright.** Not "prefers 8-bit" —
+`peaks.esm.js:7414` is `else if (createdWaveformData.bits !== 8) callback(new Error('Peaks.init():
+16-bit waveform data is not supported'))`, with the same check on the remote path at `:7360`.
+The waveform-data format defines both widths and `WaveformData` reads both; peaks.js is what
+refuses one. So it draws **256 amplitude levels where every other panel draws 65,536**, and
+that handicap is in the scorecard rather than in a footnote.
+
+**Finding: peaks.js's default zoom ladder cannot open its own data.** `WaveformData.resample`
+only downsamples — asked for a finer scale than it holds it throws rather than clamping — and
+peaks.js's default `zoomLevels` start at 512 samples per pixel. At the 10/s rung the generated
+data is 1600 samples per pixel, so `Peaks.init` fails with `Zoom level 512 too low, minimum:
+1600` **before a single pixel is drawn**. The ladder has to be derived from the data. The same
+constraint is why the zoom floor is global: below one column per pixel there is no more detail
+for any panel, so clamping everybody keeps the comparison like-for-like instead of handing two
+panels a window the third would throw on.
+
+**Finding: the two libraries do not agree on what the word "peaks" means.** `WaveSurferOptions.peaks`
+is `Array<Float32Array | number[]>` — one array **per channel of sample values**, from which
+wavesurfer derives its own envelope. `JsonWaveformData` is **interleaved min,max pairs** with a
+samples-per-pixel header. One pyramid, two projections, both in `src/audio/peaks.ts` so that no
+adapter derives its own and quietly breaks "same data, same pipeline".
+
+The wavesurfer projection is the subtle one. Handing it the interleaved pairs as a single
+channel draws something entirely plausible and is wrong: `renderer-utils.js:205-233` reads
+`const secondaryChannel = channelData[1] || primaryChannel`, `const direction = index === 0 ? -1 : 1`,
+and `Math.abs(channel[i] || 0)` — so one channel is abs'd, reduced to a per-pixel maximum, and
+mirrored top to bottom. The asymmetry min/max exists to carry is discarded, and the array is
+twice as long as it needs to be. Two channels — maxima up, minima down — is the model the
+renderer already has.
+
+**Finding: an animation-frame driver that can throw must reschedule in a `finally`.** The
+wavesurfer panel drives zoom from a rAF loop, and `zoom()` is
+`if (!this.decodedData) throw new Error('No audio loaded')` (`wavesurfer.js:417-420`) while the
+constructor loads in a *microtask*. The first frame raced it, threw, and because the throw sat
+upstream of the loop's own `requestAnimationFrame`, **the driver died on frame one and never
+restarted** — shadow DOM, scroll container and minimap all present, zero canvases, nothing
+logged, because an exception inside a rAF callback fails no build and no test. The fix is two
+parts: gate on `ready`, and reschedule in a `finally` so no future throw can be fatal. All four
+panels now follow that rule, which is the same one `createStore` follows for its subscribers.
+
+**Finding: a region added before the library is ready is a region at zero.** A region's
+position is `start / duration`, and before the async load resolves `getDuration()` is 0 — so
+76 markers all landed at `left: 0%` and stayed there, because nothing repositions them
+afterwards. It reads as "regions are broken" rather than "regions are early". peaks.js has the
+same trap one step earlier: `Peaks.init` is callback-async, so a segments effect that runs
+against `instanceRef.current` adds nothing at all and says nothing about it.
+
+**Finding: peaks.js waits forever for a media element that never loads; wavesurfer does not.**
+Given the identical `<audio>` element stuck at `readyState 0`, wavesurfer rendered regardless —
+its duration falls back to the decoded peaks — while peaks.js never invoked its callback at
+all: no error, no instance, two empty containers, indefinitely. On a slow connection that is
+the difference between a waveform and a blank box. The adapter now waits for
+`readyState >= HAVE_METADATA` itself, with a bound, and says so when the wait fails.
+
+**Finding: check the error argument before the instance argument.** `Peaks.init`'s callback is
+`(error, peaks)`, and a failed init passes an error and *no* instance. An adapter that guards
+on `!created` first returns before it ever looks at the error — which is how the 16-bit refusal
+above stayed invisible through several rounds of looking straight at it.
+
+**Finding: synthetic shaping must not touch the real preset.** The tiler lays the haul duty
+cycle over each copy so that two days of waveform reads as a shift rather than as wallpaper.
+But `regimeAt` puts the first five minutes of every twenty in `idle` at gain 0.06, and the real
+segment is 300 s — *exactly* that window. So the "300 s (real)" preset was being scaled to 2.5%
+and drawing a flat line while the control said the data was real and untouched. It rendered, it
+was plausible, and it was a lie about the recording. Tiling now takes an explicit `dutyCycle`
+flag that is off whenever the session is the segment itself, and the control bar prints
+`untouched` or `haul duty cycle applied` so the two cases are never confused again.
+
+**And the hidden-tab rule from `/track` applies here twice over.** A backgrounded tab
+delivers no animation frames, so every rAF-driven panel simply stops — but it also throttles
+media loading, so the shared `<audio>` element sits at `readyState 0` forever. Both of the
+"failures" that cost the longest to chase — the dead wavesurfer loop and the peaks.js hang —
+reproduced only while the tab was hidden and vanished the moment it was visible. Confirm
+`document.visibilityState` before believing anything on this page.
+
+### Scorecard
+
+One pass of `Benchmark all` on the production build, tab visible, **48 h session at 10
+columns/s (1,728,000 columns, 6.6 MB)**, regions at density 50, overview on. Frame times, so
+lower is better; `jank` counts frames over 50 ms.
+
+Taken in Playwright's bundled Chromium rather than on the same machine configuration as the
+`/track` table above, so these numbers are comparable to each other and **not** to that one.
+
+| Library | Zoom p95 | Zoom jank | Playhead p95 | Licence | Adapter LOC |
+|---|---|---|---|---|---|
+| wavesurfer.js 7.12.11 | 8.6 ms | 0 | 9.2 ms | BSD-3-Clause | 276 |
+| peaks.js 4.0.0 | 16.6 ms | 0 | 8.9 ms | LGPL-3.0 | 334 |
+| uPlot 1.6.32 | 9.0 ms | 0 | 9.1 ms | MIT | 212 |
+| Hand-rolled canvas | 8.7 ms | 0 | 9.0 ms | n/a | 254 |
+
+`adapterLoc` counts comments, which on these four are 25-44% of the file — this view
+produced more silent-failure modes than the other two and each is written down where it bit.
+On code lines only the column reads **155 / 210 / 159 / 199**, which makes wavesurfer the
+smallest adapter rather than the second largest.
+
+**Read the small numbers as buckets, not measurements** — the same caveat the `/track` table
+carries. Frame deltas quantise to vsync, so three of these rows sitting at 8.6-9.0 ms means
+"almost no frame missed" rather than three distinguishable speeds, and peaks.js at 16.6 means
+more than 5% of frames doubled. The gap is one dropped frame in twenty, not a doubling of cost.
+
+Two of the four rows are not like-for-like, and both differences are findings rather than
+caveats:
+
+- **peaks.js is drawing 8-bit data** because it refuses 16-bit, and it is the only row holding
+  one fixed resolution rather than re-slicing the pyramid per frame.
+- **The playhead column measures four different mechanisms.** peaks.js gets a documented
+  `PlayerAdapter`; wavesurfer has to be constructed with no media element and pushed with
+  `setTime`; uPlot and the canvas panel own their cursor outright because they never had a
+  media element to disagree with. That is the sharpest difference between the two real
+  candidates and it does not show up as a number anywhere.
+
+Neither scripted run touches each library's own gesture handling, because the harness owns
+zoom and pan (`src/charts/gestures.ts`, shared with `/charts`) — a manual drag is the only
+check for that.
+
+Bundle cost, from the production build:
+
+| Chunk | Raw | Gzip |
+|---|---|---|
+| `AudioPage` (page, uPlot and canvas panels) | 34.6 kB | 12.1 kB |
+| `WavesurferPanel` (+ regions, minimap) | 105.2 kB | 28.2 kB |
+| `PeaksJsPanel` (+ Konva, waveform-data) | 243.2 kB | 62.3 kB |
+
+**peaks.js also pins a dependency.** Its peer range is `konva >= 8.3.14 < 10` while Konva is at
+10.3.1, so the repo is held at `konva@^9`. Together with LGPL-3.0 against wavesurfer's
+BSD-3-Clause, that is the part of this comparison a product decision actually turns on.
+
+Still unconfirmed:
+
+- **Nothing here plays a real multi-segment session.** A 48 h recording is ~576 Opus files and
+  neither library takes more than one source — wavesurfer one `url`/`media`, peaks.js one
+  element. Concatenating *peaks* is trivial and is what this page does; concatenating
+  *playback* needs MediaSource, and that gap between the library demos and a real logger
+  session is untested.
+- **The 100/s rung is built but not benchmarked.** 17,280,000 columns and 66.1 MB build in
+  254 ms and the page stays interactive, but no `Benchmark all` pass has been taken there.
+- **Safari has not been tried.** Opus-in-Ogg decodes in Chrome and Firefox; Safari's Ogg
+  support is the doubtful one, and the synthetic fallback exists for exactly that case but has
+  only been exercised by deleting the file.
+
+
 ## Next steps
 
 - Wire `parseAnchors()` to the real `file_anchors.jsonl` instead of fabricating boundaries.
@@ -436,6 +641,10 @@ long to find.
 - Re-take the playback column on a cold machine, and only then try to attribute deck.gl's cost. Memoising the binary payloads accounted
   for half of it; the next candidates are rebuilding only the trips layer rather than the
   whole set, and `MapboxOverlay.setProps` firing on every render as well as every tick.
+- Benchmark the audio page at the 100/s peaks rung, and on the same machine configuration as
+  the `/track` table so the two are comparable.
+- Try a real multi-segment audio session behind MediaSource, which is the one thing `/audio`
+  does not currently test.
 - Run the scorecard again at 10 Hz (1.7 M fixes), which is where the libraries should
   actually separate.
 - The planned `windowing: whole track / time window` control was cut. Whole-track is the

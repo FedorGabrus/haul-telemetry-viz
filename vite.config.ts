@@ -16,6 +16,15 @@ export default defineConfig({
     // resets the shootout's control state, which would quietly destroy a
     // `Run all` mid-benchmark. Listing them makes the cost a one-off at start.
     include: [
+      // The audio panels, behind the same kind of lazy chunk as the maps.
+      // peaks.js pulls Konva in as a peer, which is the biggest single module
+      // here and the one most worth pre-bundling.
+      'wavesurfer.js',
+      'wavesurfer.js/dist/plugins/regions.js',
+      'wavesurfer.js/dist/plugins/minimap.js',
+      'peaks.js',
+      'waveform-data',
+      'konva',
       'leaflet',
       'maplibre-gl',
       'ol/Feature.js',

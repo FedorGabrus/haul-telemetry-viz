@@ -14,9 +14,14 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const srcDir = join(root, 'data')
 const outDir = join(root, 'public', 'data')
 
-// Only the small text streams. The .opus audio is megabytes of binary we have
-// no use for here.
-const WANTED = /\.(csv|jsonl|txt)$/
+// The seed streams each view replays. The mic segment is 3 MB of binary and
+// every other file here is a few hundred KB, but the audio shootout needs real
+// audio to play and real peaks to draw, so it ships with the rest.
+//
+// Named exactly rather than `*.opus`: a real session tree also contains partial
+// copies truncated at a power-of-two boundary, and serving one of those would
+// hand `decodeAudioData` a stream whose last Ogg page is short.
+const WANTED = /\.(csv|jsonl|txt)$|^mic-21-49-46-000\.opus$/
 
 let names
 try {

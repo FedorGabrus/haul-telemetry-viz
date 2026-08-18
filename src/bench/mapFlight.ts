@@ -1,4 +1,5 @@
 import { FrameMeter, type FrameStats } from './frameMeter'
+import { BenchAbortedError, STALL_TIMEOUT_MS } from './playbackBench'
 import { metresPerPixel, projectMetres, unprojectMetres } from '../maps/mercator'
 import { MAP_HEIGHT, MAP_WIDTH } from '../maps/palette'
 import type { MapView } from '../track/store'
@@ -50,11 +51,12 @@ export interface MapFlightOptions {
   signal?: AbortSignal
 }
 
-export class MapFlightAbortedError extends Error {}
-
-/** No animation frame within this long means the clock has stopped — the run is
- *  dead rather than slow. Backgrounding the tab is the usual cause. */
-const STALL_TIMEOUT_MS = 3000
+/** Re-exported so `/track` keeps importing its bench pieces from one place.
+ *  `MapFlightAbortedError` is the old name and is kept as an alias rather than
+ *  renamed at every call site — it is one class either way, which is the part
+ *  that matters for `instanceof`. */
+export { runPlaybackBench, BenchAbortedError, BenchAbortedError as MapFlightAbortedError } from './playbackBench'
+export type { PlaybackBenchOptions } from './playbackBench'
 
 /** Smoothstep, so each leg accelerates and decelerates instead of stepping. */
 function ease(t: number): number {
@@ -66,7 +68,7 @@ export function runMapFlight(options: MapFlightOptions): Promise<FrameStats> {
 
   return new Promise<FrameStats>((resolve, reject) => {
     if (signal?.aborted) {
-      reject(new MapFlightAbortedError('aborted before start'))
+      reject(new BenchAbortedError('aborted before start'))
       return
     }
 
@@ -83,7 +85,7 @@ export function runMapFlight(options: MapFlightOptions): Promise<FrameStats> {
       stall = setTimeout(() => {
         cancelAnimationFrame(raf)
         reject(
-          new MapFlightAbortedError(
+          new BenchAbortedError(
             'Animation frames stopped arriving mid-flight — the tab was probably backgrounded. Results discarded.',
           ),
         )
@@ -98,7 +100,7 @@ export function runMapFlight(options: MapFlightOptions): Promise<FrameStats> {
 
     const onAbort = () => {
       cleanup()
-      reject(new MapFlightAbortedError('aborted'))
+      reject(new BenchAbortedError('aborted'))
     }
     signal?.addEventListener('abort', onAbort)
 
@@ -158,87 +160,6 @@ export function runMapFlight(options: MapFlightOptions): Promise<FrameStats> {
         }
       }
 
-      raf = requestAnimationFrame(frame)
-    }
-
-    raf = requestAnimationFrame(frame)
-  })
-}
-
-export interface PlaybackBenchOptions {
-  /** Session extent, epoch ms. */
-  t0: number
-  t1: number
-  /** How much session time passes per wall-clock second. */
-  rate: number
-  durationMs: number
-  onFrame: (playheadMs: number) => void
-  signal?: AbortSignal
-}
-
-/**
- * Sweep the playhead across the session at speed.
- *
- * A separate bench from the camera flight because it stresses a different path:
- * the camera never moves, so tiles and projection are static and what is being
- * measured is purely the cost of moving the playhead — a uniform update for
- * deck.gl's TripsLayer, a `setData` per frame for MapLibre, an object mutation
- * for Leaflet and OpenLayers.
- */
-export function runPlaybackBench(options: PlaybackBenchOptions): Promise<FrameStats> {
-  const { t0, t1, rate, durationMs, onFrame, signal } = options
-
-  return new Promise<FrameStats>((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new MapFlightAbortedError('aborted before start'))
-      return
-    }
-
-    const meter = new FrameMeter()
-    let started = false
-    let startedAt = 0
-    let raf = 0
-
-    let stall: ReturnType<typeof setTimeout> | undefined
-    const armStall = () => {
-      clearTimeout(stall)
-      stall = setTimeout(() => {
-        cancelAnimationFrame(raf)
-        reject(new MapFlightAbortedError('Animation frames stopped arriving. Results discarded.'))
-      }, STALL_TIMEOUT_MS)
-    }
-
-    const cleanup = () => {
-      clearTimeout(stall)
-      cancelAnimationFrame(raf)
-      signal?.removeEventListener('abort', onAbort)
-    }
-
-    const onAbort = () => {
-      cleanup()
-      reject(new MapFlightAbortedError('aborted'))
-    }
-    signal?.addEventListener('abort', onAbort)
-
-    const frame = (now: number) => {
-      if (!started) {
-        started = true
-        meter.start(now)
-        startedAt = now
-      } else {
-        meter.tick(now)
-      }
-      armStall()
-
-      const elapsed = now - startedAt
-      const t = t0 + ((elapsed / 1000) * rate) % Math.max(1, t1 - t0)
-      onFrame(t)
-
-      if (elapsed >= durationMs) {
-        cleanup()
-        resolve(meter.stats(now))
-        return
-      }
       raf = requestAnimationFrame(frame)
     }
 
