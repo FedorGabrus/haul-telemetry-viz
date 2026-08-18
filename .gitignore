@@ -14,7 +14,11 @@ dist-ssr
 
 # Local sample logger sessions. Kept out of git because the audio is large
 # binary data; copy a session in from the recording library instead.
-data/
+# Leading slash matters: a bare "data/" would also swallow src/data/.
+/data/
+
+# Populated from /data/ by scripts/seed-data.mjs so Vite can serve it.
+/public/data/
 
 # Editor directories and files
 .vscode/*
